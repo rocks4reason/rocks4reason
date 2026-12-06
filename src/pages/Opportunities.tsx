@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { SearchX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import AdminOpportunityForm from "@/components/AdminOpportunityForm";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/context/AuthContext";
 import OpportunityCard from "@/components/OpportunityCard";
 import OpportunityFilters from "@/components/OpportunityFilters";
 
@@ -29,11 +31,14 @@ const initialFilters = {
 };
 
 const Opportunities = () => {
+  const { user } = useAuth();
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [filteredOpportunities, setFilteredOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [filters, setFilters] = useState(initialFilters);
+  const [managementOpen, setManagementOpen] = useState(false);
+  const canManageOpportunities = Boolean(user?.isAdmin || user?.isClubAdmin);
 
   const fetchOpportunities = useCallback(async () => {
     setLoading(true);
@@ -135,6 +140,30 @@ const Opportunities = () => {
             </div>
           </div>
         </header>
+
+        {canManageOpportunities && (
+          <section className="mt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DCE7DE] bg-white p-4 shadow-sm">
+              <div>
+                <h2 className="font-semibold text-slate-900">Opportunity administration</h2>
+                <p className="mt-1 text-sm text-slate-600">Admins can add or remove shared opportunities.</p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                aria-expanded={managementOpen}
+                onClick={() => setManagementOpen((open) => !open)}
+              >
+                {managementOpen ? "Close management" : "Manage opportunities"}
+              </Button>
+            </div>
+            {managementOpen && (
+              <div className="mt-5">
+                <AdminOpportunityForm />
+              </div>
+            )}
+          </section>
+        )}
 
         <div className="mt-7 grid items-start gap-6 lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)]">
           <aside>

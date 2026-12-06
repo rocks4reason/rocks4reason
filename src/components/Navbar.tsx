@@ -42,7 +42,7 @@ const Navbar = () => {
         ))}
         {user ? (
           <>
-            {user.isClubAdmin && (
+            {(user.isAdmin || user.isClubAdmin) && (
               <li>
                 <Link
                   to="/admin"
@@ -102,7 +102,7 @@ const Navbar = () => {
               </Link>
             </li>
           ))}
-          {user?.isClubAdmin && (
+          {(user?.isAdmin || user?.isClubAdmin) && (
             <li>
               <Link
                 to="/admin"

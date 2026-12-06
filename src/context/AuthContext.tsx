@@ -38,11 +38,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           // Use setTimeout to prevent deadlock when calling other Supabase functions
           setTimeout(async () => {
             try {
-              const { data: profile } = await supabase
+              const { data: profile, error: profileError } = await supabase
                 .from('users')
-                .select('full_name, grade')
+                .select('full_name, grade, is_admin')
                 .eq('id', session.user.id)
                 .single();
+              if (profileError) {
+                console.error('Error fetching user profile:', profileError);
+              }
               const { data: clubAdminRows, error: clubAdminError } = await supabase
                 .from('club_admins')
                 .select('club_id')
@@ -57,7 +60,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 email: session.user.email!,
                 full_name: profile?.full_name,
                 grade: profile?.grade?.toString(),
-                isAdmin: false,
+                isAdmin: Boolean(profile?.is_admin),
                 isClubAdmin: (clubAdminRows || []).length > 0
               });
             } catch (error) {

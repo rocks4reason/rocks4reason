@@ -19,7 +19,7 @@ const AdminDashboard = () => {
             </Badge>
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">Admin workspace</h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
-              Review service hours for your clubs, track decisions, and manage student support in one place.
+              Review service hours only for clubs assigned to your admin account, track decisions, and manage student support.
             </p>
           </div>
           <div className="flex items-center gap-2 self-start rounded-xl border border-[#DCE7DE] bg-white/80 px-3 py-2 text-sm text-slate-600 sm:self-auto">
