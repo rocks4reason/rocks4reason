@@ -8,14 +8,16 @@ type User = {
   full_name?: string;
   grade?: string;
   isAdmin?: boolean;
+  isClubAdmin?: boolean;
 };
 
 type AuthContextType = {
   user: User | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<any>;
+  signIn: (email: string, password: string) => ReturnType<typeof supabase.auth.signInWithPassword>;
   signOut: () => Promise<void>;
-  signUp: (options: {email: string; password: string; full_name: string; grade: string;}) => Promise<any>;
+  signUp: (options: {email: string; password: string; full_name: string; grade: string;}) => ReturnType<typeof supabase.auth.signUp>;
+  resendVerification: (email: string) => ReturnType<typeof supabase.auth.resend>;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -38,16 +40,25 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             try {
               const { data: profile } = await supabase
                 .from('users')
-                .select('*')
+                .select('full_name, grade')
                 .eq('id', session.user.id)
                 .single();
+              const { data: clubAdminRows, error: clubAdminError } = await supabase
+                .from('club_admins')
+                .select('club_id')
+                .eq('user_id', session.user.id);
+
+              if (clubAdminError) {
+                console.error('Error fetching club administrator assignments:', clubAdminError);
+              }
               
               setUser({
                 id: session.user.id,
                 email: session.user.email!,
                 full_name: profile?.full_name,
                 grade: profile?.grade?.toString(),
-                isAdmin: profile?.is_admin || false
+                isAdmin: false,
+                isClubAdmin: (clubAdminRows || []).length > 0
               });
             } catch (error) {
               console.error('Error fetching user profile:', error);
@@ -57,7 +68,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 email: session.user.email!,
                 full_name: session.user.user_metadata?.full_name,
                 grade: session.user.user_metadata?.grade,
-                isAdmin: false
+                isAdmin: false,
+                isClubAdmin: false
               });
             }
             setLoading(false);
@@ -101,6 +113,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setLoading(true);
     try {
       const result = await supabase.auth.signInWithPassword({ email, password });
+      if (result.error) setLoading(false);
       return result;
     } catch (error) {
       setLoading(false);
@@ -130,8 +143,18 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     });
   };
 
+  const resendVerification = async (email: string) => {
+    return await supabase.auth.resend({
+      type: "signup",
+      email,
+      options: {
+        emailRedirectTo: `${window.location.origin}/`,
+      },
+    });
+  };
+
   return (
-    <AuthContext.Provider value={{ user, loading, signIn, signOut, signUp }}>
+    <AuthContext.Provider value={{ user, loading, signIn, signOut, signUp, resendVerification }}>
       {children}
     </AuthContext.Provider>
   );

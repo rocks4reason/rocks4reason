@@ -14,6 +14,27 @@ export type Database = {
   }
   public: {
     Tables: {
+      club_admins: {
+        Row: {
+          club_id: string
+          created_at: string
+          id: string
+          user_id: string
+        }
+        Insert: {
+          club_id: string
+          created_at?: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          club_id?: string
+          created_at?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       club_memberships: {
         Row: {
           club_id: string
@@ -56,6 +77,48 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      hour_club_approvals: {
+        Row: {
+          admin_signature: string | null
+          club_id: string
+          created_at: string
+          hours_id: string
+          id: string
+          review_comment: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          admin_signature?: string | null
+          club_id: string
+          created_at?: string
+          hours_id: string
+          id?: string
+          review_comment?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          admin_signature?: string | null
+          club_id?: string
+          created_at?: string
+          hours_id?: string
+          id?: string
+          review_comment?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       clubs: {
         Row: {
@@ -324,18 +387,21 @@ export type Database = {
       clubs_public: {
         Row: {
           created_at: string | null
+          created_by: string | null
           description: string | null
           id: string | null
           name: string | null
         }
         Insert: {
           created_at?: string | null
+          created_by?: string | null
           description?: string | null
           id?: string | null
           name?: string | null
         }
         Update: {
           created_at?: string | null
+          created_by?: string | null
           description?: string | null
           id?: string | null
           name?: string | null
@@ -344,11 +410,140 @@ export type Database = {
       }
     }
     Functions: {
+      can_edit_pending_hours: { Args: { _hours_id: string }; Returns: boolean }
+      get_club_pending_hours: {
+        Args: { p_club_id: string }
+        Returns: {
+          approval_id: string
+          club_id: string
+          custom_title: string | null
+          description: string | null
+          hours: number
+          hours_id: string
+          is_school_hours: boolean
+          proof_url: string | null
+          service_date: string
+          student_email: string
+          student_name: string
+          submitted_at: string | null
+          user_id: string
+        }[]
+      }
+      get_club_review_history: {
+        Args: { p_club_id: string }
+        Returns: {
+          admin_signature: string | null
+          approval_id: string
+          custom_title: string | null
+          hours: number | null
+          hours_id: string
+          proof_url: string | null
+          review_comment: string | null
+          reviewed_at: string | null
+          service_date: string | null
+          status: string
+          student_email: string
+          student_name: string
+          user_id: string
+        }[]
+      }
+      get_club_hours_history: {
+        Args: { p_club_id: string }
+        Returns: {
+          admin_signature: string | null
+          approval_id: string
+          club_id: string
+          custom_title: string | null
+          description: string | null
+          hours: number | null
+          hours_id: string
+          is_school_hours: boolean
+          proof_url: string | null
+          review_comment: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          service_date: string | null
+          status: string
+          student_email: string
+          student_grade: number | null
+          student_name: string
+          user_id: string
+        }[]
+      }
+      get_club_pending_hours_export: {
+        Args: { p_club_id: string }
+        Returns: {
+          approval_id: string
+          club_id: string
+          custom_title: string | null
+          description: string | null
+          hours: number
+          hours_id: string
+          is_school_hours: boolean
+          proof_url: string | null
+          service_date: string
+          student_email: string
+          student_grade: number | null
+          student_name: string
+          submitted_at: string | null
+          user_id: string
+        }[]
+      }
+      get_club_students: {
+        Args: { p_club_id: string }
+        Returns: {
+          email: string
+          full_name: string
+          grade: number | null
+          student_id: string
+        }[]
+      }
+      is_any_club_admin: { Args: never; Returns: boolean }
+      is_club_admin: { Args: { _club_id: string }; Returns: boolean }
       is_current_user_admin: { Args: never; Returns: boolean }
       join_club: {
         Args: { p_club_id: string; p_password: string }
         Returns: boolean
       }
+      review_club_hours: {
+        Args: {
+          p_action: string
+          p_club_id: string
+          p_comment?: string
+          p_hours_id: string
+          p_signature: string
+        }
+        Returns: string
+      }
+      route_pending_hours_to_clubs: {
+        Args: { p_club_ids: string[]; p_hours_id: string }
+        Returns: boolean
+      }
+      submit_hours_to_clubs: {
+        Args: {
+          p_club_ids: string[]
+          p_custom_title: string | null
+          p_date: string
+          p_description: string | null
+          p_hours: number
+          p_is_school_hours: boolean
+          p_proof_url: string
+        }
+        Returns: string
+      }
+      submit_hours_for_student_to_club: {
+        Args: {
+          p_club_id: string
+          p_custom_title: string | null
+          p_date: string
+          p_description: string | null
+          p_hours: number
+          p_is_school_hours: boolean
+          p_student_id: string
+        }
+        Returns: string
+      }
+      withdraw_pending_hours: { Args: { p_hours_id: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never

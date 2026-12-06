@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchClubApprovalReferences } from "@/lib/clubHours";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,8 @@ import { useToast } from "@/hooks/use-toast";
 import AdminHoursFilters from "./AdminHoursFilters";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
+const FETCH_BATCH_SIZE = 500;
+
 type HoursEntry = {
   id: string;
   date: string;
@@ -18,6 +21,8 @@ type HoursEntry = {
   custom_title: string | null;
   description: string | null;
   status: string | null;
+  review_comment: string | null;
+  is_school_hours: boolean;
   proof_url: string | null;
   submitted_at: string | null;
   user_id: string;
@@ -96,30 +101,46 @@ const AdminHoursTable = ({ onCountChange }: { onCountChange?: (count: number) =>
 
     try {
       console.log('Fetching pending hours for admin...');
-      const { data, error } = await supabase
-        .from('hours')
-        .select(`
-          *,
-          users (
-            full_name,
-            email
-          ),
-          opportunities (
-            title
-          )
-        `)
-        .eq('status', 'pending')
-        .order('submitted_at', { ascending: false });
+      const pendingEntries: HoursEntry[] = [];
+      let offset = 0;
 
-      if (error) {
-        console.error('Error fetching pending hours:', error);
-        throw error;
+      while (true) {
+        const { data, error } = await supabase
+          .from('hours')
+          .select(`
+            *,
+            users (
+              full_name,
+              email
+            ),
+            opportunities (
+              title
+            )
+          `)
+          .or('status.eq.pending,status.is.null')
+          .order('submitted_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(offset, offset + FETCH_BATCH_SIZE - 1);
+
+        if (error) {
+          console.error('Error fetching pending hours:', error);
+          throw error;
+        }
+
+        const batch = data || [];
+        pendingEntries.push(...batch);
+        if (batch.length < FETCH_BATCH_SIZE) break;
+        offset += FETCH_BATCH_SIZE;
       }
+
+      const clubSubmissionRows = await fetchClubApprovalReferences();
+      const clubRoutedIds = new Set(clubSubmissionRows.map((approval) => approval.hours_id));
+      const globalQueueEntries = pendingEntries.filter((entry) => !clubRoutedIds.has(entry.id));
       
-      console.log('Fetched pending hours for admin:', data);
-      setHours(data || []);
-      setFilteredHours(data || []);
-      onCountChange?.((data || []).length);
+      console.log('Fetched global pending hours for admin:', globalQueueEntries);
+      setHours(globalQueueEntries);
+      setFilteredHours(globalQueueEntries);
+      onCountChange?.(globalQueueEntries.length);
     } catch (error) {
       console.error('Error in fetchPendingHours:', error);
       toast({
@@ -232,6 +253,16 @@ const AdminHoursTable = ({ onCountChange }: { onCountChange?: (count: number) =>
       return;
     }
 
+    const reviewComment = comments[hoursId]?.trim() || "";
+    if (action === "rejected" && !reviewComment) {
+      toast({
+        title: "Denial reason required",
+        description: "Add a reason so the student understands why the hours were denied.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     console.log('Setting processing state to true');
     setProcessing(prev => ({ ...prev, [hoursId]: true }));
 
@@ -255,18 +286,19 @@ const AdminHoursTable = ({ onCountChange }: { onCountChange?: (count: number) =>
           throw error;
         }
       } else {
-        // For rejected: Delete the entry from the hours table
-        console.log('About to delete entry from hours table');
         const { error } = await supabase
           .from('hours')
-          .delete()
+          .update({
+            status: 'rejected',
+            review_comment: reviewComment,
+            admin_signature: signature,
+          })
           .eq('id', hoursId);
 
         if (error) {
-          console.error('Error deleting rejected hours:', error);
+          console.error('Error rejecting hours:', error);
           throw error;
         }
-        console.log('Successfully deleted entry from hours table');
       }
 
       console.log(`Successfully processed ${action}`);
@@ -430,7 +462,7 @@ const AdminHoursTable = ({ onCountChange }: { onCountChange?: (count: number) =>
                   </TableCell>
                   <TableCell>
                     <div className="font-mono text-sm font-bold tabular-nums text-slate-900">{entry.hours}</div>
-                    {(entry as any).is_school_hours && <span className="mt-1 inline-flex rounded-full border border-[#E2C97E] bg-[#F9F1D8] px-2 py-0.5 text-xs text-[#5C4B1B]">School</span>}
+                    {entry.is_school_hours && <span className="mt-1 inline-flex rounded-full border border-[#E2C97E] bg-[#F9F1D8] px-2 py-0.5 text-xs text-[#5C4B1B]">School</span>}
                   </TableCell>
                   <TableCell>
                     <span className={getStatusBadge(entry.status)}>
@@ -451,9 +483,9 @@ const AdminHoursTable = ({ onCountChange }: { onCountChange?: (count: number) =>
                         </DialogHeader>
                         <div className="space-y-4 pt-2">
                           <div className="space-y-2">
-                            <label className="text-sm font-medium text-slate-700">Review Comment</label>
+                            <label className="text-sm font-medium text-slate-700">Review Comment / Denial Reason</label>
                             <Textarea
-                              placeholder="Add review comment..."
+                              placeholder="Add a review comment. A reason is required when denying hours."
                               value={comments[entry.id] || ''}
                               onChange={(e) => handleCommentChange(entry.id, e.target.value)}
                               className="min-h-24 border-[#E6E2D8] bg-white text-slate-900"

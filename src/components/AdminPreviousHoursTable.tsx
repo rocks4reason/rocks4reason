@@ -1,479 +1,308 @@
-import React, { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { supabase } from "@/integrations/supabase/client";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CheckCircle2, Clock3, Loader2, RefreshCw, XCircle } from "lucide-react";
+import { fetchAssignedClubs, fetchAssignedClubHoursHistory, type AssignedClub, type ClubHoursHistoryRow } from "@/lib/clubAdmin";
 import AdminHoursFilters from "./AdminHoursFilters";
 
 const PAGE_SIZE = 50;
-const FETCH_BATCH_SIZE = 500;
-
-type PreviousHoursEntry = {
-  id: string;
-  user_id: string;
-  date: string;
-  hours: number;
-  custom_title: string | null;
-  description: string | null;
-  status: string;
-  proof_url: string | null;
-  submitted_at: string | null;
-  approved_at: string | null;
-  approved_by: string | null;
-  review_comment: string | null;
-  admin_signature: string | null;
-  processed_at: string | null;
-  student_users: {
-    full_name: string;
-    email: string;
-  } | null;
-  admin_users: {
-    full_name: string;
-    email: string;
-  } | null;
-  opportunities?: {
-    title: string;
-  } | null;
-};
-
-type Club = {
-  id: string;
-  name: string;
-};
 
 const AdminPreviousHoursTable = () => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [previousHours, setPreviousHours] = useState<PreviousHoursEntry[]>([]);
-  const [filteredHours, setFilteredHours] = useState<PreviousHoursEntry[]>([]);
+  const [clubs, setClubs] = useState<AssignedClub[]>([]);
+  const [hours, setHours] = useState<ClubHoursHistoryRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [page, setPage] = useState(1);
-  const [clubs, setClubs] = useState<Club[]>([]);
-  const [clubMembers, setClubMembers] = useState<{ [clubId: string]: string[] }>({});
+  const [pageInput, setPageInput] = useState("1");
   const [filters, setFilters] = useState({
-    studentName: '',
-    dateFrom: '',
-    dateTo: '',
-    minHours: '',
-    maxHours: '',
-    status: 'all',
-    clubId: 'all',
+    studentName: "",
+    dateFrom: "",
+    dateTo: "",
+    minHours: "",
+    maxHours: "",
+    status: "all",
+    clubId: "all",
   });
 
-  const fetchClubs = async () => {
-    try {
-      const { data: clubsData, error: clubsError } = await supabase
-        .from('clubs')
-        .select('id, name')
-        .order('name');
-
-      if (clubsError) throw clubsError;
-      setClubs(clubsData || []);
-
-      // Fetch all club memberships
-      const { data: membershipsData, error: membershipsError } = await supabase
-        .from('club_memberships')
-        .select('club_id, user_id');
-
-      if (membershipsError) throw membershipsError;
-
-      // Group members by club
-      const membersByClub: { [clubId: string]: string[] } = {};
-      (membershipsData || []).forEach((m) => {
-        if (!membersByClub[m.club_id]) {
-          membersByClub[m.club_id] = [];
-        }
-        membersByClub[m.club_id].push(m.user_id);
-      });
-      setClubMembers(membersByClub);
-    } catch (error) {
-      console.error('Error fetching clubs:', error);
-    }
-  };
-
-  const fetchPreviousHoursBatch = async (offset: number) => {
-    const { data, error } = await supabase
-      .from('previous_hours')
-      .select('*')
-      .order('processed_at', { ascending: false })
-      .order('id', { ascending: true })
-      .range(offset, offset + FETCH_BATCH_SIZE - 1);
-
-    if (error) throw error;
-    return data || [];
-  };
-
-  const fetchPreviousHours = async () => {
-    if (!user?.isAdmin) {
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const previousHoursData: Awaited<ReturnType<typeof fetchPreviousHoursBatch>> = [];
-      let offset = 0;
-
-      while (true) {
-        const batch = await fetchPreviousHoursBatch(offset);
-        previousHoursData.push(...batch);
-        if (batch.length < FETCH_BATCH_SIZE) break;
-        offset += FETCH_BATCH_SIZE;
-      }
-
-      if (!previousHoursData || previousHoursData.length === 0) {
-        console.log('No previous hours found');
-        setPreviousHours([]);
-        setFilteredHours([]);
+  useEffect(() => {
+    let active = true;
+    const fetchData = async () => {
+      if (!user) {
+        setClubs([]);
+        setHours([]);
         setLoading(false);
         return;
       }
 
-      // Get all unique user IDs (both students and approvers)
-      const userIds = new Set<string>();
-      previousHoursData.forEach(entry => {
-        if (entry.user_id) userIds.add(entry.user_id);
-        if (entry.approved_by) userIds.add(entry.approved_by);
-      });
-
-      // Fetch user details for all involved users
-      // Create user lookup map
-      const usersMap = new Map();
-      const allUserIds = Array.from(userIds);
-      for (let offset = 0; offset < allUserIds.length; offset += FETCH_BATCH_SIZE) {
-        const { data: usersData, error: usersError } = await supabase
-          .from('users')
-          .select('id, full_name, email')
-          .in('id', allUserIds.slice(offset, offset + FETCH_BATCH_SIZE));
-
-        if (usersError) throw usersError;
-        usersData?.forEach(user => {
-          usersMap.set(user.id, user);
+      setLoading(true);
+      setLoadError(null);
+      try {
+        const assignedClubs = await fetchAssignedClubs(user.id);
+        const history = await fetchAssignedClubHoursHistory(assignedClubs);
+        if (!active) return;
+        setClubs(assignedClubs);
+        setHours(history);
+      } catch (error) {
+        console.error("Error loading assigned club review history:", error);
+        setLoadError(error instanceof Error ? error.message : "Refresh and try again.");
+        toast({
+          title: "Couldn't load approved hours",
+          description: error instanceof Error ? error.message : "Refresh and try again.",
+          variant: "destructive",
         });
+      } finally {
+        if (active) setLoading(false);
       }
-
-      // Combine the data
-      const enrichedData = previousHoursData.map(entry => ({
-        ...entry,
-        student_users: entry.user_id ? usersMap.get(entry.user_id) : null,
-        admin_users: entry.approved_by ? usersMap.get(entry.approved_by) : null,
-      }));
-
-      console.log('Enriched previous hours data:', enrichedData);
-      setPreviousHours(enrichedData);
-      setFilteredHours(enrichedData);
-      setPage(1);
-    } catch (error) {
-      console.error('Error fetching previous hours:', error);
-      toast({
-        title: "Error",
-        description: "Failed to fetch previous hours.",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchClubs();
-    fetchPreviousHours();
-    
-    // Set up real-time subscription to refresh when new previous hours are added
-    const previousHoursSubscription = supabase
-      .channel('admin-previous-hours-changes')
-      .on('postgres_changes', 
-        { 
-          event: 'INSERT', 
-          schema: 'public', 
-          table: 'previous_hours'
-        }, 
-        (payload) => {
-          console.log('New previous hours added:', payload);
-          fetchPreviousHours();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(previousHoursSubscription);
     };
-  }, [user]);
 
+    fetchData();
+    return () => {
+      active = false;
+    };
+  }, [refreshKey, toast, user]);
+
+  const filteredHours = useMemo(() => hours.filter((entry) => {
+    const search = filters.studentName.trim().toLowerCase();
+    if (search && !entry.student_name.toLowerCase().includes(search) &&
+      !entry.student_email.toLowerCase().includes(search)) return false;
+    if (filters.clubId !== "all" && entry.club_id !== filters.clubId) return false;
+    if (filters.dateFrom && (!entry.service_date || entry.service_date < filters.dateFrom)) return false;
+    if (filters.dateTo && (!entry.service_date || entry.service_date > filters.dateTo)) return false;
+    if (filters.minHours && (entry.hours ?? 0) < Number(filters.minHours)) return false;
+    if (filters.maxHours && (entry.hours ?? 0) > Number(filters.maxHours)) return false;
+    if (filters.status !== "all" && entry.status !== filters.status) return false;
+    return true;
+  }), [filters, hours]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredHours.length / PAGE_SIZE));
+  const pageHours = filteredHours.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   useEffect(() => {
-    applyFilters();
-  }, [filters, previousHours, clubMembers]);
+    setPageInput(String(page));
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
 
-  useEffect(() => {
-    setPage(currentPage => Math.min(currentPage, Math.max(1, Math.ceil(filteredHours.length / PAGE_SIZE))));
-  }, [filteredHours]);
-
-  const applyFilters = () => {
-    let filtered = previousHours;
-
-    if (filters.studentName) {
-      filtered = filtered.filter(entry => 
-        entry.student_users?.full_name?.toLowerCase().includes(filters.studentName.toLowerCase()) ||
-        entry.student_users?.email?.toLowerCase().includes(filters.studentName.toLowerCase())
-      );
-    }
-
-    // Filter by club membership
-    if (filters.clubId && filters.clubId !== 'all') {
-      const membersOfClub = clubMembers[filters.clubId] || [];
-      filtered = filtered.filter(entry => membersOfClub.includes(entry.user_id));
-    }
-
-    if (filters.dateFrom) {
-      filtered = filtered.filter(entry => entry.date >= filters.dateFrom);
-    }
-
-    if (filters.dateTo) {
-      filtered = filtered.filter(entry => entry.date <= filters.dateTo);
-    }
-
-    if (filters.minHours) {
-      filtered = filtered.filter(entry => entry.hours >= parseFloat(filters.minHours));
-    }
-
-    if (filters.maxHours) {
-      filtered = filtered.filter(entry => entry.hours <= parseFloat(filters.maxHours));
-    }
-
-    if (filters.status && filters.status !== 'all') {
-      filtered = filtered.filter(entry => entry.status === filters.status);
-    }
-
-    setFilteredHours(filtered);
-  };
-
-  const handleFilterChange = (key: string, value: string) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
-    setPage(1);
-  };
-
-  const clearFilters = () => {
-    setPage(1);
-    setFilters({
-      studentName: '',
-      dateFrom: '',
-      dateTo: '',
-      minHours: '',
-      maxHours: '',
-      status: 'all',
-      clubId: 'all',
-    });
-  };
-
-  const removeFromPreviousHours = async (entryId: string) => {
-    if (!window.confirm('Are you sure you want to remove this entry? This action cannot be undone.')) {
+  const goToPage = () => {
+    const requestedPage = Number.parseInt(pageInput, 10);
+    if (!Number.isFinite(requestedPage)) {
+      setPageInput(String(page));
       return;
     }
 
-    try {
-      const { error } = await supabase
-        .from('previous_hours')
-        .delete()
-        .eq('id', entryId);
-
-      if (error) throw error;
-
-      toast({
-        title: "Success",
-        description: "Entry removed successfully.",
-      });
-
-      fetchPreviousHours();
-    } catch (error) {
-      console.error('Error removing entry:', error);
-      toast({
-        title: "Error",
-        description: "Failed to remove entry.",
-        variant: "destructive",
-      });
-    }
+    const nextPage = Math.min(Math.max(requestedPage, 1), totalPages);
+    setPage(nextPage);
+    setPageInput(String(nextPage));
   };
-
-  const getStatusBadge = (status: string) => {
-    const baseClasses = "px-2 py-1 rounded-full text-xs font-medium";
-    switch (status) {
-      case 'approved':
-        return `${baseClasses} bg-green-100 text-green-800`;
-      case 'rejected':
-        return `${baseClasses} bg-red-100 text-red-800`;
-      default:
-        return `${baseClasses} bg-yellow-100 text-yellow-800`;
-    }
+  const approvedHours = filteredHours.filter((entry) => entry.status === "approved");
+  const approvedHoursTotal = approvedHours.reduce((sum, entry) => sum + Number(entry.hours || 0), 0);
+  const rejectedCount = filteredHours.filter((entry) => entry.status === "rejected").length;
+  const onFilterChange = (key: string, value: string) => {
+    setFilters((current) => ({ ...current, [key]: value }));
+    setPage(1);
   };
-
-  const totalPages = Math.max(1, Math.ceil(filteredHours.length / PAGE_SIZE));
-  const pageStart = (page - 1) * PAGE_SIZE;
-  const pageHours = filteredHours.slice(pageStart, pageStart + PAGE_SIZE);
-
-  if (!user?.isAdmin) {
-    return (
-      <Card>
-        <CardContent className="text-center py-8">
-          <p className="text-red-600">Access denied. Admin privileges required.</p>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  if (loading) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Previously Approved Hours</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="text-center py-8 text-gray-500">Loading...</div>
-        </CardContent>
-      </Card>
-    );
-  }
+  const clearFilters = () => {
+    setFilters({
+      studentName: "",
+      dateFrom: "",
+      dateTo: "",
+      minHours: "",
+      maxHours: "",
+      status: "all",
+      clubId: "all",
+    });
+    setPage(1);
+  };
 
   return (
-    <div>
-      <AdminHoursFilters 
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-[#DCE7DE] bg-gradient-to-br from-white to-[#EDF4EE] p-5 shadow-sm sm:p-6">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#42684D]">Club decisions</p>
+            <h2 className="mt-1 text-2xl font-bold text-slate-900">Approved hours &amp; review history</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+              See each club’s decision, reviewer, and feedback. Filters apply across the clubs assigned to your account.
+            </p>
+          </div>
+          <Button type="button" variant="outline" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading} className="shrink-0 bg-white">
+            {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />}
+            Refresh history
+          </Button>
+        </div>
+
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-[#DCE7DE] bg-white/90 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-600">
+              <CheckCircle2 className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              Approved entries
+            </div>
+            <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+              {loading || loadError ? "—" : approvedHours.length.toLocaleString()}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#DCE7DE] bg-white/90 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-600">
+              <Clock3 className="h-4 w-4 text-[#8A6A18]" aria-hidden="true" />
+              Approved hours
+            </div>
+            <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+              {loading || loadError ? "—" : approvedHoursTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#DCE7DE] bg-white/90 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-600">
+              <XCircle className="h-4 w-4 text-rose-700" aria-hidden="true" />
+              Rejected entries
+            </div>
+            <p className="mt-2 text-3xl font-bold tabular-nums text-slate-900">
+              {loading || loadError ? "—" : rejectedCount.toLocaleString()}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <AdminHoursFilters
         filters={filters}
         clubs={clubs}
-        hideStatus
-        onFilterChange={handleFilterChange}
+        onFilterChange={onFilterChange}
         onClearFilters={clearFilters}
       />
-      
-      <Card>
-        <CardHeader>
-          <CardTitle>Previously Approved Hours ({filteredHours.length.toLocaleString()})</CardTitle>
+      <Card className="overflow-hidden border-[#E6E2D8] shadow-sm">
+        <CardHeader className="border-b bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="text-lg">Reviewed submissions</CardTitle>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Approved and rejected decisions are shown separately for each club.
+              </p>
+            </div>
+            {!loadError && (
+              <Badge variant="outline" className="border-[#DCE7DE] bg-[#F5F8F5] px-3 py-1 text-slate-700">
+                {filteredHours.length.toLocaleString()} {filteredHours.length === 1 ? "record" : "records"}
+              </Badge>
+            )}
+          </div>
         </CardHeader>
         <CardContent>
-          {filteredHours.length === 0 ? (
-            <div className="text-center py-8 text-gray-500">
-              No processed hours found with current filters.
-            </div>
+          {loading ? (
+            <p className="py-8 text-center text-muted-foreground">Loading assigned club hours...</p>
+          ) : loadError ? (
+            <p className="py-8 text-center text-destructive">
+              Approved hours could not be loaded: {loadError}
+            </p>
+          ) : filteredHours.length === 0 ? (
+            <p className="py-12 text-center text-sm text-muted-foreground">
+              No reviewed club approvals found. Older hours may still be stored in the original hours tables, but need a club approval record before they appear in this tab.
+            </p>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Student</TableHead>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Activity</TableHead>
-                  <TableHead>Hours</TableHead>
-                  <TableHead>School</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Approved By</TableHead>
-                  <TableHead>Approved At</TableHead>
-                  <TableHead>Review Comment</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pageHours.map((entry) => (
-                  <TableRow key={entry.id}>
-                    <TableCell>
-                      <div>
-                        <div className="font-medium">{entry.student_users?.full_name || 'Unknown Student'}</div>
-                        <div className="text-sm text-gray-500">{entry.student_users?.email || 'No email'}</div>
-                      </div>
-                    </TableCell>
-                    <TableCell>{new Date(entry.date).toLocaleDateString()}</TableCell>
-                    <TableCell>
-                      <div>
-                        <div className="font-medium">
-                          {entry.custom_title || entry.opportunities?.title || 'Volunteer Work'}
-                        </div>
-                        {entry.description && (
-                          <div className="text-sm text-gray-500 mt-1">
-                            {entry.description}
-                          </div>
-                        )}
-                        {entry.proof_url && (
-                          <a 
-                            href={entry.proof_url} 
-                            target="_blank" 
-                            rel="noopener noreferrer"
-                            className="text-blue-600 hover:underline text-sm"
+            <>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader className="bg-slate-50/80">
+                    <TableRow>
+                      <TableHead>Club</TableHead>
+                      <TableHead>Student</TableHead>
+                      <TableHead>Service date</TableHead>
+                      <TableHead className="min-w-[220px]">Activity</TableHead>
+                      <TableHead className="text-right">Hours</TableHead>
+                      <TableHead>Decision</TableHead>
+                      <TableHead>Decision by</TableHead>
+                      <TableHead className="min-w-[200px]">Review notes</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {pageHours.map((entry) => (
+                      <TableRow key={entry.approval_id}>
+                        <TableCell className="font-medium">{entry.club_name}</TableCell>
+                        <TableCell className="min-w-[180px]">
+                          <div className="font-medium">{entry.student_name}</div>
+                          <div className="text-sm text-muted-foreground">{entry.student_email}</div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {entry.service_date
+                            ? new Date(`${entry.service_date}T00:00:00`).toLocaleDateString()
+                            : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <div className="font-medium text-slate-900">{entry.custom_title || "Volunteer Work"}</div>
+                          {entry.description && <div className="mt-1 max-w-[320px] text-sm text-muted-foreground">{entry.description}</div>}
+                          {entry.proof_url && (
+                            <a href={entry.proof_url} target="_blank" rel="noopener noreferrer" className="text-sm text-blue-600 underline">
+                              View proof
+                            </a>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold tabular-nums">{entry.hours ?? "—"}</TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={entry.status === "approved"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                              : "border-rose-200 bg-rose-50 text-rose-800"}
                           >
-                            View Proof
-                          </a>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="font-medium">{entry.hours}</TableCell>
-                    <TableCell>
-                      <span className={`px-2 py-1 rounded-full text-xs font-medium ${(entry as any).is_school_hours ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-600'}`}>
-                        {(entry as any).is_school_hours ? 'Yes' : 'No'}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <span className={getStatusBadge(entry.status)}>
-                        {entry.status}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <div className="text-sm">
-                        {entry.admin_users ? (
-                          <div>
-                            <div className="font-medium">{entry.admin_users.full_name}</div>
-                            <div className="text-gray-500">{entry.admin_users.email}</div>
+                            {entry.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <div className="font-medium text-slate-800">
+                            {entry.admin_signature || "Not recorded"}
                           </div>
-                        ) : (
-                          <div className="text-gray-500">-</div>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {entry.approved_at ? new Date(entry.approved_at).toLocaleString() : 
-                       entry.processed_at ? new Date(entry.processed_at).toLocaleString() : '-'}
-                    </TableCell>
-                    <TableCell>
-                      <div className="text-sm max-w-xs">
-                        {entry.review_comment || '-'}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() => removeFromPreviousHours(entry.id)}
-                      >
-                        Remove
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-          {filteredHours.length > 0 && (
-            <div className="flex flex-col items-center justify-between gap-3 border-t border-[#E6E2D8] px-6 py-4 sm:flex-row">
-              <p className="text-sm text-slate-600">
-                Showing {pageStart + 1}–{Math.min(pageStart + PAGE_SIZE, filteredHours.length)} of {filteredHours.length.toLocaleString()}
-              </p>
-              <div className="flex items-center gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={page === 1}
-                  onClick={() => setPage(currentPage => Math.max(1, currentPage - 1))}
-                >
-                  Previous
-                </Button>
-                <span className="text-sm tabular-nums text-slate-600">Page {page} of {totalPages}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage(currentPage => Math.min(totalPages, currentPage + 1))}
-                >
-                  Next
-                </Button>
+                          <div className="mt-1 text-xs text-muted-foreground">
+                            {entry.status === "approved" ? "Approved by" : "Rejected by"}
+                            {entry.reviewed_at
+                              ? ` · ${new Date(entry.reviewed_at).toLocaleDateString()}`
+                              : ""}
+                          </div>
+                        </TableCell>
+                        <TableCell className="max-w-[300px] whitespace-normal text-sm text-slate-700">
+                          {entry.review_comment || <span className="text-muted-foreground">No note provided</span>}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
-            </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                <p className="text-sm text-muted-foreground">
+                  Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filteredHours.length)} of {filteredHours.length}
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage((current) => current - 1)}>
+                    Previous
+                  </Button>
+                  <label className="flex items-center gap-2 text-sm text-slate-600">
+                    Page
+                    <Input
+                      type="number"
+                      min={1}
+                      max={totalPages}
+                      aria-label="Go to page"
+                      value={pageInput}
+                      onChange={(event) => setPageInput(event.target.value)}
+                      onBlur={goToPage}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          goToPage();
+                        }
+                      }}
+                      className="h-9 w-16 bg-white px-2 text-center tabular-nums"
+                    />
+                    of {totalPages}
+                  </label>
+                  <Button variant="outline" size="sm" disabled={page === totalPages} onClick={() => setPage((current) => current + 1)}>
+                    Next
+                  </Button>
+                </div>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>

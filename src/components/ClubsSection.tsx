@@ -26,7 +26,7 @@ type Membership = {
   clubs: Club;
 };
 
-const ClubsSection = () => {
+const ClubsSection = ({ onMembershipChanged }: { onMembershipChanged?: () => void }) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const [clubs, setClubs] = useState<Club[]>([]);
@@ -90,7 +90,7 @@ const ClubsSection = () => {
     try {
       const { data, error } = await supabase.rpc("join_club", {
         p_club_id: selectedClub.id,
-        p_password: password,
+        p_password: password.trim(),
       });
 
       if (error) throw error;
@@ -101,6 +101,7 @@ const ClubsSection = () => {
           description: `You've joined ${selectedClub.name}!`,
         });
         setMemberships((prev) => [...prev, selectedClub.id]);
+        onMembershipChanged?.();
         setDialogOpen(false);
       } else {
         toast({
@@ -132,6 +133,7 @@ const ClubsSection = () => {
       if (error) throw error;
 
       setMemberships((prev) => prev.filter((id) => id !== clubId));
+      onMembershipChanged?.();
       toast({
         title: "Left Club",
         description: "You have left the club.",

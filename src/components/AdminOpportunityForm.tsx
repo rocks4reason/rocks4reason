@@ -35,8 +35,17 @@ const AdminOpportunityForm = () => {
   }, []);
 
   const fetchOpportunities = async () => {
-    const { data } = await supabase.from('opportunities').select('id, title, description, category, location, start_date, end_date, created_at').order('created_at', { ascending: false });
-    setOpportunities(data || []);
+    try {
+      const { data, error } = await supabase
+        .from('opportunities')
+        .select('id, title, description, category, location, start_date, end_date, created_at')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setOpportunities(data || []);
+    } catch (error) {
+      console.error("Error loading opportunities:", error);
+      toast.error(error instanceof Error ? `Failed to load opportunities: ${error.message}` : "Failed to load opportunities.");
+    }
   };
 
   const handleChange = (field: string, value: string) => {
@@ -65,7 +74,10 @@ const AdminOpportunityForm = () => {
         setFormData({ title: "", description: "", category: "", location: "", signup_link: "", start_date: "", end_date: "", people_needed: "", volunteer_type: "", tags: "" });
         fetchOpportunities();
       }
-    } catch { toast.error("An error occurred."); }
+    } catch (error) {
+      console.error("Error creating opportunity:", error);
+      toast.error(error instanceof Error ? `Failed to create opportunity: ${error.message}` : "Failed to create opportunity.");
+    }
     finally { setLoading(false); }
   };
 
@@ -77,8 +89,9 @@ const AdminOpportunityForm = () => {
       if (error) throw error;
       toast.success("Opportunity deleted.");
       fetchOpportunities();
-    } catch {
-      toast.error("Failed to delete opportunity.");
+    } catch (error) {
+      console.error("Error deleting opportunity:", error);
+      toast.error(error instanceof Error ? `Failed to delete opportunity: ${error.message}` : "Failed to delete opportunity.");
     } finally {
       setDeleting(null);
     }
@@ -89,7 +102,9 @@ const AdminOpportunityForm = () => {
       <Card className="border-[#E6E2D8] bg-white shadow-sm">
         <CardHeader>
           <CardTitle>Create New Opportunity</CardTitle>
-          <CardDescription>Add a new volunteer opportunity for students</CardDescription>
+          <CardDescription>
+            Add an opportunity shared with students and admins across all clubs.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-6">

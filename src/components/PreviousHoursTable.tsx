@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchClubApprovalReferences } from "@/lib/clubHours";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -17,25 +18,54 @@ type PreviousHoursEntry = {
   approved_at: string | null;
   review_comment: string | null;
   admin_signature: string | null;
+  is_school_hours: boolean;
+  original_hours_id?: string;
 };
 
-const PreviousHoursTable = () => {
+const PreviousHoursTable = ({ refreshKey }: { refreshKey: number }) => {
   const { user } = useAuth();
   const [previousHours, setPreviousHours] = useState<PreviousHoursEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchPreviousHours = async () => {
-    if (!user) return;
+    if (!user) {
+      setPreviousHours([]);
+      setLoading(false);
+      return;
+    }
 
     try {
-      const { data, error } = await supabase
-        .from('previous_hours')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('processed_at', { ascending: false });
+      const [
+        { data, error },
+        { data: approvedRows, error: approvedError },
+      ] = await Promise.all([
+        supabase
+          .from('previous_hours')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('processed_at', { ascending: false }),
+        supabase
+          .from('hours')
+          .select('*')
+          .eq('user_id', user.id)
+          .eq('status', 'approved'),
+      ]);
+      const clubApprovals = await fetchClubApprovalReferences(user.id);
 
       if (error) throw error;
-      setPreviousHours(data || []);
+      if (approvedError) throw approvedError;
+
+      const clubRoutedIds = new Set((clubApprovals || []).map((approval) => approval.hours_id));
+      const globalPreviousHours = (data || []).filter((entry) => !clubRoutedIds.has(entry.original_hours_id));
+      const archivedIds = new Set(globalPreviousHours.map((entry) => entry.original_hours_id));
+      const legacyApprovedRows = (approvedRows || [])
+        .filter((entry) => !clubRoutedIds.has(entry.id) && !archivedIds.has(entry.id))
+        .map((entry) => ({
+          ...entry,
+          approved_at: null,
+          original_hours_id: entry.id,
+        }));
+      setPreviousHours([...globalPreviousHours, ...legacyApprovedRows]);
     } catch (error) {
       console.error('Error fetching previous hours:', error);
     } finally {
@@ -45,7 +75,7 @@ const PreviousHoursTable = () => {
 
   useEffect(() => {
     fetchPreviousHours();
-  }, [user]);
+  }, [user, refreshKey]);
 
   const getStatusBadge = (status: string) => {
     const baseClasses = "inline-flex rounded-full border px-2 py-1 text-xs font-medium";
@@ -112,8 +142,8 @@ const PreviousHoursTable = () => {
                   </TableCell>
                   <TableCell className="font-medium">{entry.hours}</TableCell>
                   <TableCell>
-                    <span className={`inline-flex rounded-full border px-2 py-1 text-xs font-medium ${(entry as any).is_school_hours ? 'border-[#E2C97E] bg-[#F9F1D8] text-[#5C4B1B]' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
-                      {(entry as any).is_school_hours ? 'Yes' : 'No'}
+                    <span className={`inline-flex rounded-full border px-2 py-1 text-xs font-medium ${entry.is_school_hours ? 'border-[#E2C97E] bg-[#F9F1D8] text-[#5C4B1B]' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+                      {entry.is_school_hours ? 'Yes' : 'No'}
                     </span>
                   </TableCell>
                   <TableCell>

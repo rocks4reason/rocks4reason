@@ -9,7 +9,7 @@ type Props = {
 const gradeOptions = ["9", "10", "11", "12"];
 
 const AuthForm: React.FC<Props> = ({ mode }) => {
-  const { signIn, signUp } = useAuth();
+  const { signIn, signUp, resendVerification } = useAuth();
   const [form, setForm] = useState({
     full_name: "",
     grade: "",
@@ -18,8 +18,18 @@ const AuthForm: React.FC<Props> = ({ mode }) => {
   });
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [canResendVerification, setCanResendVerification] = useState(false);
 
-  const validDomain = (email: string) => email.endsWith("@wws.k12.in.us");
+  const validDomain = (email: string) => email.trim().toLowerCase().endsWith("@wws.k12.in.us");
+
+  const getErrorMessage = (error: unknown) =>
+    error instanceof Error ? error.message : "Something went wrong. Please try again.";
+
+  const isUnverifiedError = (error: unknown) =>
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "email_not_confirmed";
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setForm({ ...form, [e.target.name]: e.target.value });
@@ -28,20 +38,22 @@ const AuthForm: React.FC<Props> = ({ mode }) => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setMessage(null);
-    if (!validDomain(form.email)) {
+    setCanResendVerification(false);
+    const email = form.email.trim().toLowerCase();
+    if (!validDomain(email)) {
       setMessage({ type: "error", text: "You must use your @wws.k12.in.us school email address." });
       return;
     }
     setLoading(true);
     try {
       if (mode === "login") {
-        const { error } = await signIn(form.email, form.password);
+        const { error } = await signIn(email, form.password);
         if (error) throw error;
         setMessage({ type: "success", text: "Logged in! Redirecting..." });
         // Navigation handled by parent after session update
       } else {
         const { error } = await signUp({
-          email: form.email,
+          email,
           password: form.password,
           full_name: form.full_name,
           grade: form.grade,
@@ -51,9 +63,36 @@ const AuthForm: React.FC<Props> = ({ mode }) => {
           type: "success",
           text: "Account created! Please check your email inbox to verify.",
         });
+        setCanResendVerification(true);
       }
-    } catch (err: any) {
-      setMessage({ type: "error", text: err.message });
+    } catch (err: unknown) {
+      setMessage({ type: "error", text: getErrorMessage(err) });
+      if (mode === "login" && isUnverifiedError(err)) {
+        setCanResendVerification(true);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    const email = form.email.trim().toLowerCase();
+    if (!validDomain(email)) {
+      setMessage({ type: "error", text: "Enter your @wws.k12.in.us email address first." });
+      return;
+    }
+
+    setLoading(true);
+    setMessage(null);
+    try {
+      const { error } = await resendVerification(email);
+      if (error) throw error;
+      setMessage({
+        type: "success",
+        text: "Verification email requested. Check your inbox and spam folder.",
+      });
+    } catch (error) {
+      setMessage({ type: "error", text: getErrorMessage(error) });
     } finally {
       setLoading(false);
     }
@@ -97,7 +136,6 @@ const AuthForm: React.FC<Props> = ({ mode }) => {
           value={form.email}
           onChange={handleChange}
           required
-          pattern=".+@wws\.k12\.in\.us"
           className="w-full bg-input border border-border rounded-lg px-4 py-3 text-card-foreground focus:ring-2 focus:ring-accent focus:border-transparent"
         />
       </div>
@@ -123,6 +161,16 @@ const AuthForm: React.FC<Props> = ({ mode }) => {
         <div className={`text-center mt-4 font-semibold ${message.type === "error" ? "text-red-400" : "text-accent"}`}>
           {message.text}
         </div>
+      )}
+      {canResendVerification && (
+        <button
+          type="button"
+          onClick={handleResendVerification}
+          disabled={loading}
+          className="w-full text-center text-sm font-semibold text-accent underline disabled:opacity-50"
+        >
+          {loading ? "Sending..." : "Resend verification email"}
+        </button>
       )}
     </form>
   );

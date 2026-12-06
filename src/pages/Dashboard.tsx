@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchClubApprovalReferences } from "@/lib/clubHours";
 import HoursForm from "@/components/HoursForm";
 import HoursTable from "@/components/HoursTable";
 import PreviousHoursTable from "@/components/PreviousHoursTable";
+import ClubHoursStatus from "@/components/ClubHoursStatus";
 import ClubsSection from "@/components/ClubsSection";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Award, CheckCircle2, Clock3 } from "lucide-react";
 type HoursEntry = {
   id: string;
   date: string;
@@ -16,17 +17,27 @@ type HoursEntry = {
   status: string | null;
   proof_url: string | null;
   submitted_at: string | null;
+  review_comment: string | null;
+  is_school_hours: boolean;
 };
 
 const Dashboard = () => {
   const { user } = useAuth();
   const [pendingHours, setPendingHours] = useState<HoursEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [totalApprovedHours, setTotalApprovedHours] = useState(0);
-  const [totalSchoolHours, setTotalSchoolHours] = useState(0);
+  const [hoursRefreshKey, setHoursRefreshKey] = useState(0);
+  const [clubsRefreshKey, setClubsRefreshKey] = useState(0);
+  const [clubRoutedHourIds, setClubRoutedHourIds] = useState<string[]>([]);
+  const [clubReviewedHourIds, setClubReviewedHourIds] = useState<string[]>([]);
 
   const fetchUserData = async () => {
-    if (!user) return;
+    if (!user) {
+      setPendingHours([]);
+      setClubRoutedHourIds([]);
+      setClubReviewedHourIds([]);
+      setLoading(false);
+      return;
+    }
 
     try {
       console.log('Fetching user data for dashboard...');
@@ -36,7 +47,7 @@ const Dashboard = () => {
         .from('hours')
         .select('*')
         .eq('user_id', user.id)
-        .in('status', ['pending', 'rejected', null])
+        .or('status.eq.pending,status.eq.rejected,status.is.null')
         .order('submitted_at', { ascending: false });
 
       if (pendingError) {
@@ -47,22 +58,15 @@ const Dashboard = () => {
       console.log('Fetched pending hours for user:', pendingData);
       setPendingHours(pendingData || []);
       
-      // Fetch approved hours total from previous_hours table
-      const { data: approvedData, error: approvedError } = await supabase
-        .from('previous_hours')
-        .select('hours, is_school_hours')
-        .eq('user_id', user.id)
-        .eq('status', 'approved');
+      const clubApprovalData = await fetchClubApprovalReferences(user.id);
 
-      if (approvedError) {
-        console.error('Error fetching approved hours:', approvedError);
-        throw approvedError;
-      }
-
-      const totalApproved = (approvedData || []).reduce((total, entry) => total + entry.hours, 0);
-      const schoolTotal = (approvedData || []).reduce((total, entry) => total + (entry.is_school_hours ? entry.hours : 0), 0);
-      setTotalApprovedHours(totalApproved);
-      setTotalSchoolHours(schoolTotal);
+      const clubRoutedHourIds = new Set((clubApprovalData || []).map((approval) => approval.hours_id));
+      setClubRoutedHourIds(Array.from(clubRoutedHourIds));
+      setClubReviewedHourIds(
+        [...new Set((clubApprovalData || [])
+          .filter((approval) => approval.status !== "pending")
+          .map((approval) => approval.hours_id))]
+      );
       
     } catch (error) {
       console.error('Error in fetchUserData:', error);
@@ -73,6 +77,8 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchUserData();
+
+    if (!user) return;
     
     // Real-time subscription for hours table changes (for this user's pending hours)
     const hoursSubscription = supabase
@@ -114,8 +120,9 @@ const Dashboard = () => {
     };
   }, [user]);
 
-  const handleHoursSubmitted = () => {
-    fetchUserData();
+  const handleHoursSubmitted = async () => {
+    setHoursRefreshKey((key) => key + 1);
+    await fetchUserData();
   };
 
   return (
@@ -124,29 +131,6 @@ const Dashboard = () => {
         <h1 className="mb-6 text-3xl font-bold tracking-tight text-slate-900">
           Dashboard
         </h1>
-        <div className="mb-8 grid grid-cols-1 gap-4 md:grid-cols-3">
-          <section className="rounded-xl border border-[#E6E2D8] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-600">Total Approved Hours</p>
-              <span className="rounded-lg border border-emerald-100 bg-emerald-50 p-2 text-emerald-800"><CheckCircle2 className="h-5 w-5" /></span>
-            </div>
-            <p className="mt-4 font-mono text-3xl font-bold tabular-nums text-slate-900">{totalApprovedHours}</p>
-          </section>
-          <section className="rounded-xl border border-[#E6E2D8] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-600">School Hours</p>
-              <span className="rounded-lg border border-[#E2C97E] bg-[#F9F1D8] p-2 text-[#6E591F]"><Award className="h-5 w-5" /></span>
-            </div>
-            <p className="mt-4 font-mono text-3xl font-bold tabular-nums text-slate-900">{totalSchoolHours}</p>
-          </section>
-          <section className="rounded-xl border border-[#E6E2D8] bg-white p-5 shadow-sm">
-            <div className="flex items-center justify-between">
-              <p className="text-sm font-medium text-slate-600">Pending / Submitted</p>
-              <span className="rounded-lg border border-[#E2C97E] bg-[#F9F1D8] p-2 text-[#6E591F]"><Clock3 className="h-5 w-5" /></span>
-            </div>
-            <p className="mt-4 font-mono text-3xl font-bold tabular-nums text-slate-900">{pendingHours.length}</p>
-          </section>
-        </div>
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:gap-8">
           <div>
           <Tabs defaultValue="current" className="w-full">
@@ -155,21 +139,31 @@ const Dashboard = () => {
               <TabsTrigger value="previous" className="rounded-md py-2.5 text-sm data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm">Previous Hours</TabsTrigger>
             </TabsList>
             <TabsContent value="current" className="mt-6">
-              <HoursTable hours={pendingHours} loading={loading} />
+              <HoursTable
+                hours={pendingHours}
+                loading={loading}
+                onHoursChanged={handleHoursSubmitted}
+                clubRoutedHourIds={clubRoutedHourIds}
+                clubReviewedHourIds={clubReviewedHourIds}
+              />
             </TabsContent>
             <TabsContent value="previous" className="mt-6">
-              <PreviousHoursTable />
+              <PreviousHoursTable refreshKey={hoursRefreshKey} />
             </TabsContent>
           </Tabs>
           </div>
           <div>
-            <HoursForm onHoursSubmitted={handleHoursSubmitted} />
+            <HoursForm onHoursSubmitted={handleHoursSubmitted} clubsRefreshKey={clubsRefreshKey} />
           </div>
+        </div>
+
+        <div className="mt-8">
+          <ClubHoursStatus refreshKey={hoursRefreshKey} />
         </div>
         
         {/* Clubs Section */}
         <div className="mt-8">
-          <ClubsSection />
+          <ClubsSection onMembershipChanged={() => setClubsRefreshKey((key) => key + 1)} />
         </div>
       </div>
     </div>

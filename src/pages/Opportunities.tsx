@@ -1,5 +1,7 @@
-
-import React, { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { SearchX } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import OpportunityCard from "@/components/OpportunityCard";
 import OpportunityFilters from "@/components/OpportunityFilters";
@@ -7,46 +9,48 @@ import OpportunityFilters from "@/components/OpportunityFilters";
 type Opportunity = {
   id: string;
   title: string;
-  org?: string;
   tags: string[];
   signup_link: string;
-  location?: string;
-  description?: string;
-  category?: string;
-  start_date?: string;
-  end_date?: string;
-  people_needed?: number;
-  volunteer_type?: string;
+  location: string | null;
+  description: string | null;
+  category: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  people_needed: number | null;
+  volunteer_type: string | null;
+};
+
+const initialFilters = {
+  startDate: "",
+  endDate: "",
+  peopleNeeded: "",
+  volunteerType: "",
+  location: "",
 };
 
 const Opportunities = () => {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [filteredOpportunities, setFilteredOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState({
-    startDate: '',
-    endDate: '',
-    peopleNeeded: '',
-    volunteerType: '',
-    location: ''
-  });
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [filters, setFilters] = useState(initialFilters);
 
-  const fetchOpportunities = async () => {
+  const fetchOpportunities = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
       const { data, error } = await supabase
-        .from('opportunities')
-        .select('*')
-        .order('created_at', { ascending: false });
+        .from("opportunities")
+        .select("*")
+        .order("created_at", { ascending: false });
 
       if (error) throw error;
 
-      // Map database data to match component expectations
-      const mappedOpportunities = (data || []).map(op => ({
+      const availableOpportunities: Opportunity[] = (data || []).map((op) => ({
         id: op.id,
         title: op.title,
-        org: undefined, // Not in database schema
         tags: op.tags || [],
-        signup_link: op.signup_link || '',
+        signup_link: op.signup_link || "",
         location: op.location,
         description: op.description,
         category: op.category,
@@ -56,121 +60,144 @@ const Opportunities = () => {
         volunteer_type: op.volunteer_type,
       }));
 
-      setOpportunities(mappedOpportunities);
-      setFilteredOpportunities(mappedOpportunities);
+      setOpportunities(availableOpportunities);
+      setFilteredOpportunities(availableOpportunities);
     } catch (error) {
-      console.error('Error fetching opportunities:', error);
+      console.error("Error fetching opportunities:", error);
+      setLoadError(error instanceof Error ? error.message : "Please try again.");
       setOpportunities([]);
       setFilteredOpportunities([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchOpportunities();
-  }, []);
+  }, [fetchOpportunities]);
 
   useEffect(() => {
     let filtered = opportunities;
 
-    // Filter by start date
     if (filters.startDate) {
-      filtered = filtered.filter(op => 
+      filtered = filtered.filter((op) =>
         !op.start_date || new Date(op.start_date) >= new Date(filters.startDate)
       );
     }
-
-    // Filter by end date
     if (filters.endDate) {
-      filtered = filtered.filter(op => 
+      filtered = filtered.filter((op) =>
         !op.end_date || new Date(op.end_date) <= new Date(filters.endDate)
       );
     }
-
-    // Filter by people needed
     if (filters.peopleNeeded) {
-      const needsNumber = parseInt(filters.peopleNeeded);
-      filtered = filtered.filter(op => 
+      const needsNumber = parseInt(filters.peopleNeeded, 10);
+      filtered = filtered.filter((op) =>
         !op.people_needed || op.people_needed >= needsNumber
       );
     }
-
-    // Filter by volunteer type
     if (filters.volunteerType) {
-      filtered = filtered.filter(op => 
-        op.volunteer_type?.toLowerCase().includes(filters.volunteerType.toLowerCase()) ||
-        op.category?.toLowerCase().includes(filters.volunteerType.toLowerCase()) ||
-        op.tags?.some(tag => tag.toLowerCase().includes(filters.volunteerType.toLowerCase()))
+      const search = filters.volunteerType.toLowerCase();
+      filtered = filtered.filter((op) =>
+        op.volunteer_type?.toLowerCase().includes(search) ||
+        op.category?.toLowerCase().includes(search) ||
+        op.tags.some((tag) => tag.toLowerCase().includes(search))
       );
     }
-
-    // Filter by location
     if (filters.location) {
-      filtered = filtered.filter(op => 
-        op.location?.toLowerCase().includes(filters.location.toLowerCase())
-      );
+      const search = filters.location.toLowerCase();
+      filtered = filtered.filter((op) => op.location?.toLowerCase().includes(search));
     }
 
     setFilteredOpportunities(filtered);
   }, [filters, opportunities]);
 
-  const handleFilterChange = (newFilters: typeof filters) => {
-    setFilters(newFilters);
-  };
-
-  const handleClearFilters = () => {
-    setFilters({
-      startDate: '',
-      endDate: '',
-      peopleNeeded: '',
-      volunteerType: '',
-      location: ''
-    });
-  };
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#FAF9F5] py-12">
-        <div className="container mx-auto px-4">
-          <h1 className="mb-8 text-center text-3xl font-bold tracking-tight text-slate-900">Browse Volunteer Opportunities</h1>
-          <div className="text-center py-8 text-muted-foreground">Loading opportunities...</div>
-        </div>
-      </div>
-    );
-  }
+  const handleClearFilters = () => setFilters(initialFilters);
 
   return (
-    <div className="min-h-screen bg-[#FAF9F5] py-12">
+    <main className="min-h-screen bg-[#FAF9F5] py-8 sm:py-12">
       <div className="container mx-auto px-4">
-        <h1 className="mb-8 text-center text-3xl font-bold tracking-tight text-slate-900">Browse Volunteer Opportunities</h1>
-        
-        <OpportunityFilters 
-          filters={filters}
-          onFilterChange={handleFilterChange}
-          onClearFilters={handleClearFilters}
-        />
-        
-        <div className="mb-6 text-sm text-muted-foreground text-center">
-          Showing {filteredOpportunities.length} of {opportunities.length} opportunities
-        </div>
-        
-        <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {filteredOpportunities.map((op) => (
-            <OpportunityCard op={op} key={op.id} />
-          ))}
-        </div>
-        
-        {filteredOpportunities.length === 0 && (
-          <div className="text-center py-12 text-muted-foreground">
-            {opportunities.length === 0 
-              ? "No volunteer opportunities available at this time." 
-              : "No opportunities match your current filters. Try adjusting your search criteria."
-            }
+        <header className="overflow-hidden rounded-3xl bg-[#18452B] px-6 py-8 text-white shadow-md sm:px-9 sm:py-10">
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+            <div className="max-w-3xl">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#E8D58E]">Make an impact</p>
+              <h1 className="mt-3 text-3xl font-bold leading-tight tracking-tight sm:text-4xl">
+                Volunteer opportunities
+              </h1>
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-white/85 sm:text-base">
+                Find a service opportunity that fits your interests, schedule, and community.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-white/20 bg-white/10 px-5 py-4 sm:min-w-40">
+              <p className="text-sm font-medium text-white/80">Available opportunities</p>
+              <p className="mt-1 text-3xl font-bold tabular-nums">
+                {loading ? "—" : opportunities.length.toLocaleString()}
+              </p>
+            </div>
           </div>
-        )}
+        </header>
+
+        <div className="mt-7 grid items-start gap-6 lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)]">
+          <aside>
+            <OpportunityFilters
+              filters={filters}
+              onFilterChange={setFilters}
+              onClearFilters={handleClearFilters}
+            />
+          </aside>
+
+          <section className="min-w-0">
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">Explore opportunities</h2>
+                <p className="mt-1 text-sm text-slate-600">Review the details, then use the signup link to get involved.</p>
+              </div>
+              {!loading && !loadError && (
+                <Badge variant="outline" className="border-[#DCE7DE] bg-white px-3 py-1.5 text-slate-700">
+                  Showing {filteredOpportunities.length} of {opportunities.length}
+                </Badge>
+              )}
+            </div>
+
+            {loading ? (
+              <div className="rounded-2xl border border-[#E6E2D8] bg-white py-16 text-center text-sm text-slate-600">
+                Loading opportunities...
+              </div>
+            ) : loadError ? (
+              <div className="rounded-2xl border border-rose-200 bg-white p-8 text-center">
+                <p className="font-semibold text-slate-900">Opportunities couldn’t be loaded</p>
+                <p className="mt-2 text-sm text-slate-600">{loadError}</p>
+                <Button type="button" onClick={fetchOpportunities} className="mt-5 bg-[#18452B] text-white hover:bg-[#1E5636]">
+                  Try again
+                </Button>
+              </div>
+            ) : filteredOpportunities.length > 0 ? (
+              <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
+                {filteredOpportunities.map((opportunity) => (
+                  <OpportunityCard op={opportunity} key={opportunity.id} />
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-[#D6D8CF] bg-white px-6 py-14 text-center">
+                <SearchX className="mx-auto h-9 w-9 text-slate-400" aria-hidden="true" />
+                <h3 className="mt-4 text-lg font-bold text-slate-900">
+                  {opportunities.length === 0 ? "No opportunities available yet" : "No matching opportunities"}
+                </h3>
+                <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-600">
+                  {opportunities.length === 0
+                    ? "Check back soon for new ways to serve your community."
+                    : "Try changing your filters to see more opportunities."}
+                </p>
+                {opportunities.length > 0 && (
+                  <Button type="button" variant="outline" onClick={handleClearFilters} className="mt-5">
+                    Clear filters
+                  </Button>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
       </div>
-    </div>
+    </main>
   );
 };
 
