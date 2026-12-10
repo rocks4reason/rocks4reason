@@ -1,8 +1,13 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export type ClubApprovalReference = {
+  id: string;
   hours_id: string;
+  club_id: string;
   status: string;
+  review_comment: string | null;
+  admin_signature: string | null;
+  reviewed_at: string | null;
 };
 
 const FETCH_BATCH_SIZE = 500;
@@ -14,7 +19,7 @@ export const fetchClubApprovalReferences = async (userId?: string) => {
   while (true) {
     let query = supabase
       .from("hour_club_approvals")
-      .select("hours_id, status")
+      .select("id, hours_id, club_id, status, review_comment, admin_signature, reviewed_at")
       .order("created_at", { ascending: true })
       .order("id", { ascending: true });
 
